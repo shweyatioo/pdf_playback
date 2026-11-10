@@ -30,7 +30,7 @@ PDF → PDF.js text and coordinates → cleanup → sentences with PDF reference
 
 ## PDF mapping
 
-Every extracted text item keeps its page, coordinates, font size, and identifier. Cleanup marks skipped items rather than changing the source PDF. Sentence references retain character offsets into the kept items. A sentence may reference multiple lines or pages.
+Every extracted text item keeps its page, coordinates, font size, and identifier. Items are ordered into visual rows before cleanup because PDF drawing order can place links and icons after the article text. Touching fragments (such as split ligatures) are joined without inserting spaces. Cleanup marks skipped items rather than changing the source PDF. Summary skipping stops at the summary boundary, including when its “more” link is missing. Split bylines are assembled to identify author biographies; subscription cards and truncated exhibit previews are excluded and remain available in Review. Sentence references retain character offsets into the kept items. A sentence may reference multiple lines or pages.
 
 The PDF canvas displays the original document. A transparent text overlay supports selection; matching sentence fragments receive the highlight. Selection seeks to the beginning of a sentence. Paragraph reconstruction and visual alignment assume ordinary horizontal, single-column text.
 

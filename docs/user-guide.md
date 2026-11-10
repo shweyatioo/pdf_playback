@@ -49,7 +49,7 @@ If playback becomes very quiet:
 
 ## Cleanup and accuracy
 
-Folio looks for repeated page margins, page numbers and URLs, image credits, article summaries, related links, and recognizable author biographies. These are rules, not a guarantee that every website layout will work. Use **Review** to inspect excluded fragments and choose **Include** to restore one. Cleanup corrections are not saved across reloads.
+Folio looks for repeated page margins, page numbers and URLs, image credits, article summaries, related links, recognizable author biographies, subscription promotions, and collapsed exhibit previews. These are rules, not a guarantee that every website layout will work. Use **Review** to inspect excluded fragments and choose **Include** to restore one. Cleanup corrections are not saved across reloads.
 
 The app preserves the article's wording; it does not summarize or rewrite it. Missing or truncated content in the PDF cannot be recovered.
 
