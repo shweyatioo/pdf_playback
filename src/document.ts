@@ -4,7 +4,20 @@ export type Sentence = { text: string; refs: { id: string; start: number; end: n
 export type Article = { title: string; items: Item[]; sentences: Sentence[]; pages: { width: number; height: number }[] };
 const normalized = (s: string) => s.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
 
+export function readingOrder(items: Item[]): Item[] {
+  // shortcut: visual rows assume single-column articles; multi-column PDFs need column detection.
+  const sorted = [...items].sort((a,b) => a.page-b.page || (a.y+a.height)-(b.y+b.height) || a.x-b.x);
+  const lines: Item[][] = [];
+  for (const item of sorted) {
+    const line = lines.at(-1), first = line?.[0];
+    if (first && item.page === first.page && Math.abs(item.y+item.height-first.y-first.height) <= 2) line!.push(item);
+    else lines.push([item]);
+  }
+  return lines.flatMap(line => line.sort((a,b)=>a.x-b.x));
+}
+
 export function cleanItems(items: Item[], pages: Article['pages']) {
+  items = readingOrder(items);
   const repeats = new Map<string, Set<number>>();
   for (const item of items) {
     const h = pages[item.page].height;
@@ -14,10 +27,28 @@ export function cleanItems(items: Item[], pages: Article['pages']) {
       repeats.get(key)!.add(item.page);
     }
   }
-  let endMatter = '', summaryPage = -1;
-  const author = items.find(i => i.page === 0 && /^by\s+/i.test(i.text))?.text.replace(/^by\s+/i, '').trim();
+  let endMatter = '', summary: Item | undefined, promotionPage = -1;
+  const bylineStart = items.findIndex(i=>i.page===0 && /^by(?:\s|$)/i.test(i.text));
+  const byline: Item[] = [];
+  if (bylineStart >= 0) for (const item of items.slice(bylineStart)) {
+    const previous = byline.at(-1);
+    if (previous && (item.page!==0 || Math.abs(item.height-previous.height)>1 || item.y-previous.y>previous.height*2)) break;
+    byline.push(item);
+  }
+  const authors = byline.map(i=>i.text).join(' ').replace(/^by\s+/i,'').split(/,\s*(?:and\s+)?|\s+and\s+/).filter(Boolean);
   const bodySizes = items.filter(i => i.text.length > 45).map(i => i.height).sort((a,b) => a-b);
   const bodySize = bodySizes[Math.floor(bodySizes.length / 2)] || 12;
+  const previews = new Set<string>();
+  for (let i=0;i<items.length;i++) {
+    if (!/^[\uE000-\uF8FF]+$/.test(items[i].text)) continue;
+    const last = items[i-1];
+    if (!last || last.page!==items[i].page || !/(?:\.{3}|…)\s*$/.test(last.text) || items[i].y-last.y>90) continue;
+    previews.add(last.id);
+    for (let j=i-2;j>=0;j--) {
+      if (items[j].page!==last.page || items[j+1].y-items[j].y>items[j].height*3.2) break;
+      previews.add(items[j].id);
+    }
+  }
   return items.map((item, index) => {
     const h = pages[item.page].height, text = item.text.trim();
     let skipped: string | undefined;
@@ -25,12 +56,18 @@ export function cleanItems(items: Item[], pages: Article['pages']) {
     if (item.y > h * .9 && (/https?:\/\/|^Page\s+\d|^\d+\s*(of|\/)\s*\d+|^\d+$/i.test(text))) skipped = 'Page footer';
     if (/^(Recommended For You|Related Articles|You may also like|More from this author)\s*$/i.test(text)) endMatter = 'Related content';
     const line = items.slice(index,index+4).filter(i=>i.page===item.page && Math.abs(i.y-item.y)<4).map(i=>i.text).join(' ');
-    if (author && item.page === pages.length-1 && line.startsWith(`${author} is `)) endMatter = 'Author biography';
+    if (item.page >= Math.floor(pages.length*.6) && authors.some(author=>line.startsWith(`${author} is `))) endMatter = 'Author biography';
     if (endMatter) skipped = endMatter;
     if (/Getty Images|Shutterstock|Photo credit|Image credit/i.test(text) && item.height < bodySize * .9) skipped = 'Image credit';
-    if (/^Summary\./.test(text) && item.page === 0) summaryPage = item.page;
-    if (item.page === summaryPage) skipped ||= 'Article summary';
-    if (item.page === summaryPage && /\bmore\s*$/i.test(text)) summaryPage = -1;
+    if (summary && (item.page!==summary.page || item.y-summary.y>summary.height*2.5 || Math.abs(item.height-summary.height)>1)) summary = undefined;
+    if (/^Summary\./.test(text) && item.page === 0) summary = item;
+    if (summary) { skipped ||= 'Article summary'; summary = /\bmore\s*$/i.test(text) ? undefined : item; }
+    if (/^For HBR Subscribers$/i.test(text)) promotionPage=item.page;
+    if (item.page===promotionPage) skipped ||= 'Subscription promotion';
+    if (/^Show Reading List$/i.test(text)) promotionPage=-1;
+    if (previews.has(item.id)) skipped ||= 'Collapsed exhibit preview';
+    if (/^[\uE000-\uF8FF\s•]+$/.test(text)) skipped ||= 'Decorative symbol';
+    if (item.page>0 && /^[A-Z]{2,3}$/.test(text) && item.height>bodySize*1.8 && items.slice(index+1,index+4).some(i=>i.page===item.page && authors.some(a=>i.text===a))) skipped ||= 'Author avatar';
     return { ...item, skipped };
   });
 }
@@ -44,7 +81,9 @@ export function buildSentences(items: Item[]): Sentence[] {
     if (previous) {
       const differentLine = Math.abs((item.y+item.height)-(previous.y+previous.height)) > 4;
       const newBlock = previous.page === item.page && differentLine && (Math.abs(previous.height - item.height) > 2 || item.y - previous.y > previous.height * 2);
-      text += newBlock ? '\n\n' : /^[,.;:!?]/.test(item.text) ? '' : ' ';
+      const touching = !differentLine && Math.abs(item.x-previous.x-previous.width)<item.height*.12;
+      const continuation = differentLine && /[-\u00ad]$/.test(previous.text);
+      text += newBlock ? '\n\n' : touching || continuation || /^[,.;:!?]/.test(item.text) ? '' : ' ';
     }
     const start = text.length;
     text += item.text;
